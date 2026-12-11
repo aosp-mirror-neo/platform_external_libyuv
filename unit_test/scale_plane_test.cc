@@ -19,10 +19,12 @@
 #include "../unit_test/unit_test.h"
 #include "libyuv/cpu_id.h"
 #include "libyuv/scale.h"
+#include "libyuv/scale_argb.h"
+#include "libyuv/scale_rgb.h"
 #include "libyuv/scale_uv.h"
 
 #ifdef ENABLE_ROW_TESTS
-#include "libyuv/scale_row.h"  // For ScaleRowDown2Box_Odd_C
+#include "libyuv/scale_row.h"  // For ScaleRowDown2Box_C
 #endif
 
 #if defined(__has_feature)
@@ -157,7 +159,7 @@ TEST_F(LibYUVScaleTest, ScalePlaneDown4_RowStrideOverflow) {
 
 #ifdef ENABLE_ROW_TESTS
 #ifdef HAS_SCALEROWDOWN2_SSSE3
-TEST_F(LibYUVScaleTest, TestScaleRowDown2Box_Odd_SSSE3) {
+TEST_F(LibYUVScaleTest, TestScaleRowDown2Box_SSSE3) {
   SIMD_ALIGNED(uint8_t orig_pixels[128 * 2]);
   SIMD_ALIGNED(uint8_t dst_pixels_opt[64]);
   SIMD_ALIGNED(uint8_t dst_pixels_c[64]);
@@ -189,7 +191,7 @@ TEST_F(LibYUVScaleTest, TestScaleRowDown2Box_Odd_SSSE3) {
     orig_pixels[7] = 0u;
     orig_pixels[128 + 6] = 0u;
     orig_pixels[128 + 7] = 20u;
-    // Odd.
+    // Last pair.
     orig_pixels[126] = 4u;
     orig_pixels[127] = 255u;
     orig_pixels[128 + 126] = 16u;
@@ -205,40 +207,18 @@ TEST_F(LibYUVScaleTest, TestScaleRowDown2Box_Odd_SSSE3) {
     ASSERT_EQ(0u, dst_pixels_c[4]);
     ASSERT_EQ(133u, dst_pixels_c[63]);
 
-    // Test Odd width version - Last pixel is just 1 horizontal pixel.
-    ScaleRowDown2Box_Odd_C(orig_pixels, 128, dst_pixels_c, 64);
-
-    ASSERT_EQ(64u, dst_pixels_c[0]);
-    ASSERT_EQ(25u, dst_pixels_c[1]);
-    ASSERT_EQ(13u, dst_pixels_c[2]);
-    ASSERT_EQ(5u, dst_pixels_c[3]);
-    ASSERT_EQ(0u, dst_pixels_c[4]);
-    ASSERT_EQ(10u, dst_pixels_c[63]);
-
-    // Test one pixel less, should skip the last pixel.
-    memset(dst_pixels_c, 0, sizeof(dst_pixels_c));
-    ScaleRowDown2Box_Odd_C(orig_pixels, 128, dst_pixels_c, 63);
-
-    ASSERT_EQ(64u, dst_pixels_c[0]);
-    ASSERT_EQ(25u, dst_pixels_c[1]);
-    ASSERT_EQ(13u, dst_pixels_c[2]);
-    ASSERT_EQ(5u, dst_pixels_c[3]);
-    ASSERT_EQ(0u, dst_pixels_c[4]);
-    ASSERT_EQ(0u, dst_pixels_c[63]);
-
     // Test regular half size SSSE3.
     ScaleRowDown2Box_SSSE3(orig_pixels, 128, dst_pixels_opt, 64);
+    for (int i = 0; i < 64; ++i) {
+      ASSERT_EQ(dst_pixels_c[i], dst_pixels_opt[i]);
+    }
 
-    ASSERT_EQ(64u, dst_pixels_opt[0]);
-    ASSERT_EQ(25u, dst_pixels_opt[1]);
-    ASSERT_EQ(13u, dst_pixels_opt[2]);
-    ASSERT_EQ(5u, dst_pixels_opt[3]);
-    ASSERT_EQ(0u, dst_pixels_opt[4]);
-    ASSERT_EQ(133u, dst_pixels_opt[63]);
-
-    // Compare C and SSSE3 match.
-    ScaleRowDown2Box_Odd_C(orig_pixels, 128, dst_pixels_c, 64);
-    ScaleRowDown2Box_Odd_SSSE3(orig_pixels, 128, dst_pixels_opt, 64);
+    // Test stride == 0 (horizontal linear average: (s0 + s1 + 1) >> 1).
+    ScaleRowDown2Box_C(orig_pixels, 0, dst_pixels_c, 64);
+    ScaleRowDown2Box_SSSE3(orig_pixels, 0, dst_pixels_opt, 64);
+    ASSERT_EQ(128u, dst_pixels_c[0]);
+    ASSERT_EQ(50u, dst_pixels_c[1]);
+    ASSERT_EQ(130u, dst_pixels_c[63]);
     for (int i = 0; i < 64; ++i) {
       ASSERT_EQ(dst_pixels_c[i], dst_pixels_opt[i]);
     }
@@ -260,23 +240,56 @@ TEST_F(LibYUVScaleTest, TestScaleRowDown2Box_16) {
   }
   ScaleRowDown2Box_16_C(&orig_pixels[0], 2560, &dst_pixels_c[0], 1280);
   for (int i = 0; i < benchmark_pixels_div1280_; ++i) {
-#if !defined(LIBYUV_DISABLE_NEON) && defined(__aarch64__)
-    int has_neon = TestCpuFlag(kCpuHasNEON);
-    if (has_neon) {
+#if defined(HAS_SCALEROWDOWN2_16_NEON)
+    if (TestCpuFlag(kCpuHasNEON)) {
       ScaleRowDown2Box_16_NEON(&orig_pixels[0], 2560, &dst_pixels_opt[0], 1280);
-    } else {
-      ScaleRowDown2Box_16_C(&orig_pixels[0], 2560, &dst_pixels_opt[0], 1280);
-    }
-#elif defined(HAS_SCALEROWDOWN2_16_AVX2)
-    int has_avx2 = TestCpuFlag(kCpuHasAVX2);
-    if (has_avx2) {
-      ScaleRowDown2Box_16_AVX2(&orig_pixels[0], 2560, &dst_pixels_opt[0], 1280);
-    } else {
-      ScaleRowDown2Box_16_C(&orig_pixels[0], 2560, &dst_pixels_opt[0], 1280);
-    }
-#else
-    ScaleRowDown2Box_16_C(&orig_pixels[0], 2560, &dst_pixels_opt[0], 1280);
+    } else
 #endif
+#if defined(HAS_SCALEROWDOWN2_16_AVX512BW)
+        if (TestCpuFlag(kCpuHasAVX512BW)) {
+      ScaleRowDown2Box_16_AVX512BW(&orig_pixels[0], 2560, &dst_pixels_opt[0],
+                                   1280);
+    } else
+#endif
+#if defined(HAS_SCALEROWDOWN2_16_AVX2)
+        if (TestCpuFlag(kCpuHasAVX2)) {
+      ScaleRowDown2Box_16_AVX2(&orig_pixels[0], 2560, &dst_pixels_opt[0], 1280);
+    } else
+#endif
+#if defined(HAS_SCALEROWDOWN2_16_SSE2)
+        if (TestCpuFlag(kCpuHasSSE2)) {
+      ScaleRowDown2Box_16_SSE2(&orig_pixels[0], 2560, &dst_pixels_opt[0], 1280);
+    } else
+#endif
+#if defined(HAS_SCALEROWDOWN2_16_LASX)
+        if (TestCpuFlag(kCpuHasLASX)) {
+      ScaleRowDown2Box_16_LASX(&orig_pixels[0], 2560, &dst_pixels_opt[0], 1280);
+    } else
+#endif
+#if defined(HAS_SCALEROWDOWN2_16_LSX)
+        if (TestCpuFlag(kCpuHasLSX)) {
+      ScaleRowDown2Box_16_LSX(&orig_pixels[0], 2560, &dst_pixels_opt[0], 1280);
+    } else
+#endif
+#if defined(HAS_SCALEROWDOWN2_16_RVV)
+        if (TestCpuFlag(kCpuHasRVV)) {
+      ScaleRowDown2Box_16_RVV(&orig_pixels[0], 2560, &dst_pixels_opt[0], 1280);
+    } else
+#endif
+#if defined(HAS_SCALEROWDOWN2_16_WASMSIMD)
+        if (TestCpuFlag(kCpuHasWASMSIMD)) {
+      ScaleRowDown2Box_16_WASMSIMD(&orig_pixels[0], 2560, &dst_pixels_opt[0],
+                                   1280);
+    } else
+#endif
+#if defined(HAS_SCALEROWDOWN2_16_HVX)
+        if (TestCpuFlag(kCpuHasHVX)) {
+      ScaleRowDown2Box_16_HVX(&orig_pixels[0], 2560, &dst_pixels_opt[0], 1280);
+    } else
+#endif
+    {
+      ScaleRowDown2Box_16_C(&orig_pixels[0], 2560, &dst_pixels_opt[0], 1280);
+    }
   }
 
   for (int i = 0; i < 1280; ++i) {
@@ -915,5 +928,275 @@ TEST_F(LibYUVScaleTest, ScaleLargeImageOver2GB) {
   free(src);
 }
 #endif
+
+TEST_F(LibYUVScaleTest, ScaleDown2Linear_Exact) {
+  const int kWidths[] = {1, 3, 7, 15, 16, 31, 32, 63, 64, 65};
+  const int kDstH = 4;
+  const int kMaxDstW = 65;
+  const int kMaxSrcW = kMaxDstW * 2;
+  const int kSrcH = kDstH * 2;
+  uint8_t src8[kSrcH * kMaxSrcW * 4];
+  uint8_t dst8[kDstH * kMaxDstW * 4];
+  uint16_t src16[kSrcH * kMaxSrcW * 2];
+  uint16_t dst16[kDstH * kMaxDstW * 2];
+
+  for (int i = 0; i < (int)sizeof(src8); ++i) {
+    src8[i] = static_cast<uint8_t>((i * 131 + 17) & 0xff);
+  }
+  for (int i = 0; i < kSrcH * kMaxSrcW * 2; ++i) {
+    // Exercise full 16-bit range including 0..65535 rounding edges.
+    src16[i] = static_cast<uint16_t>((i * 65521u + 32767u) & 0xffffu);
+  }
+  // Pin extreme pairs in row 0.
+  src16[0] = 65535u;
+  src16[1] = 65535u;
+  src16[2] = 65535u;
+  src16[3] = 65534u;
+  src16[4] = 0u;
+  src16[5] = 1u;
+
+  for (int dw : kWidths) {
+    const int sw = dw * 2;
+
+    // 8-bit planar Y
+    memset(dst8, 0x5a, dw * kDstH);
+    ASSERT_EQ(
+        0, ScalePlane(src8, sw, sw, kSrcH, dst8, dw, dw, kDstH, kFilterLinear));
+    for (int y = 0; y < kDstH; ++y) {
+      const uint8_t* s = src8 + y * 2 * sw;
+      const uint8_t* d = dst8 + y * dw;
+      for (int x = 0; x < dw; ++x) {
+        EXPECT_EQ((s[x * 2] + s[x * 2 + 1] + 1) >> 1, d[x])
+            << "Y8 dw=" << dw << " y=" << y << " x=" << x;
+      }
+    }
+
+    // 16-bit planar Y (full 0..65535 range)
+    memset(dst16, 0x5a, dw * kDstH * sizeof(uint16_t));
+    ASSERT_EQ(0, ScalePlane_16(src16, sw, sw, kSrcH, dst16, dw, dw, kDstH,
+                               kFilterLinear));
+    for (int y = 0; y < kDstH; ++y) {
+      const uint16_t* s = src16 + y * 2 * sw;
+      const uint16_t* d = dst16 + y * dw;
+      for (int x = 0; x < dw; ++x) {
+        uint32_t expected = ((uint32_t)s[x * 2] + s[x * 2 + 1] + 1u) >> 1;
+        EXPECT_EQ(expected, d[x])
+            << "Y16 dw=" << dw << " y=" << y << " x=" << x;
+      }
+    }
+
+    // 8-bit UV (ScaleSlope sets y=0x10000 for kFilterLinear -> odd rows y*2+1)
+    memset(dst8, 0x5a, dw * 2 * kDstH);
+    ASSERT_EQ(0, UVScale(src8, sw * 2, sw, kSrcH, dst8, dw * 2, dw, kDstH,
+                         kFilterLinear));
+    for (int y = 0; y < kDstH; ++y) {
+      const uint8_t* s = src8 + (y * 2 + 1) * sw * 2;
+      const uint8_t* d = dst8 + y * dw * 2;
+      for (int x = 0; x < dw; ++x) {
+        EXPECT_EQ((s[x * 4] + s[x * 4 + 2] + 1) >> 1, d[x * 2])
+            << "UV8 U dw=" << dw << " y=" << y << " x=" << x;
+        EXPECT_EQ((s[x * 4 + 1] + s[x * 4 + 3] + 1) >> 1, d[x * 2 + 1])
+            << "UV8 V dw=" << dw << " y=" << y << " x=" << x;
+      }
+    }
+
+    // 16-bit UV (full 0..65535 range)
+    memset(dst16, 0x5a, dw * 2 * kDstH * sizeof(uint16_t));
+    ASSERT_EQ(0, UVScale_16(src16, sw * 2, sw, kSrcH, dst16, dw * 2, dw, kDstH,
+                            kFilterLinear));
+    for (int y = 0; y < kDstH; ++y) {
+      const uint16_t* s = src16 + (y * 2 + 1) * sw * 2;
+      const uint16_t* d = dst16 + y * dw * 2;
+      for (int x = 0; x < dw; ++x) {
+        uint32_t eu = ((uint32_t)s[x * 4] + s[x * 4 + 2] + 1u) >> 1;
+        uint32_t ev = ((uint32_t)s[x * 4 + 1] + s[x * 4 + 3] + 1u) >> 1;
+        EXPECT_EQ(eu, d[x * 2])
+            << "UV16 U dw=" << dw << " y=" << y << " x=" << x;
+        EXPECT_EQ(ev, d[x * 2 + 1])
+            << "UV16 V dw=" << dw << " y=" << y << " x=" << x;
+      }
+    }
+
+    // 8-bit ARGB
+    memset(dst8, 0x5a, dw * 4 * kDstH);
+    ASSERT_EQ(0, ARGBScale(src8, sw * 4, sw, kSrcH, dst8, dw * 4, dw, kDstH,
+                           kFilterLinear));
+    for (int y = 0; y < kDstH; ++y) {
+      const uint8_t* s = src8 + (y * 2 + 1) * sw * 4;
+      const uint8_t* d = dst8 + y * dw * 4;
+      for (int x = 0; x < dw; ++x) {
+        for (int c = 0; c < 4; ++c) {
+          EXPECT_EQ((s[x * 8 + c] + s[x * 8 + 4 + c] + 1) >> 1, d[x * 4 + c])
+              << "ARGB dw=" << dw << " y=" << y << " x=" << x << " c=" << c;
+        }
+      }
+    }
+
+    // 8-bit RGB24
+    memset(dst8, 0x5a, dw * 3 * kDstH);
+    ASSERT_EQ(0, RGBScale(src8, sw * 3, sw, kSrcH, dst8, dw * 3, dw, kDstH,
+                          kFilterLinear));
+    for (int y = 0; y < kDstH; ++y) {
+      const uint8_t* s = src8 + (y * 2 + 1) * sw * 3;
+      const uint8_t* d = dst8 + y * dw * 3;
+      for (int x = 0; x < dw; ++x) {
+        for (int c = 0; c < 3; ++c) {
+          EXPECT_EQ((s[x * 6 + c] + s[x * 6 + 3 + c] + 1) >> 1, d[x * 3 + c])
+              << "RGB24 dw=" << dw << " y=" << y << " x=" << x << " c=" << c;
+        }
+      }
+    }
+  }
+}
+
+TEST_F(LibYUVScaleTest, ScaleWidth32768_Exact) {
+  const int kSrcW = 32768;
+  const int kSrcH = 2;
+  const int kDstW = 19;
+  const int kDstH = 1;
+  uint8_t* src8 = new uint8_t[kSrcW * kSrcH * 4];
+  uint16_t* src16 = new uint16_t[kSrcW * kSrcH * 2];
+  uint8_t dst8[kDstW * 4];
+  uint16_t dst16[kDstW * 2];
+
+  for (int i = 0; i < kSrcW * kSrcH * 4; ++i) {
+    src8[i] = static_cast<uint8_t>((i * 29 + 7) & 0xff);
+  }
+  for (int i = 0; i < kSrcW * kSrcH * 2; ++i) {
+    src16[i] = static_cast<uint16_t>((i * 257 + 13) & 0x3ff);
+  }
+
+  for (FilterMode f : {kFilterNone, kFilterLinear, kFilterBilinear}) {
+    EXPECT_EQ(
+        0, ScalePlane(src8, kSrcW, kSrcW, kSrcH, dst8, kDstW, kDstW, kDstH, f));
+    EXPECT_EQ(0, ScalePlane_16(src16, kSrcW, kSrcW, kSrcH, dst16, kDstW, kDstW,
+                               kDstH, f));
+    EXPECT_EQ(0, UVScale(src8, kSrcW * 2, kSrcW, kSrcH, dst8, kDstW * 2, kDstW,
+                         kDstH, f));
+    EXPECT_EQ(0, UVScale_16(src16, kSrcW * 2, kSrcW, kSrcH, dst16, kDstW * 2,
+                            kDstW, kDstH, f));
+    EXPECT_EQ(0, ARGBScale(src8, kSrcW * 4, kSrcW, kSrcH, dst8, kDstW * 4,
+                           kDstW, kDstH, f));
+  }
+
+  // Also test UVScale_16 2x horizontal point upscale (ScaleARGBColsUp2 path).
+  const int kUpSrcW = 33;
+  const int kUpDstW = 66;
+  uint16_t dst_up[kUpDstW * 2 * kSrcH];
+  EXPECT_EQ(0, UVScale_16(src16, kUpSrcW * 2, kUpSrcW, kSrcH, dst_up,
+                          kUpDstW * 2, kUpDstW, kSrcH, kFilterNone));
+  for (int y = 0; y < kSrcH; ++y) {
+    for (int x = 0; x < kUpSrcW; ++x) {
+      const uint16_t u = src16[y * kUpSrcW * 2 + x * 2];
+      const uint16_t v = src16[y * kUpSrcW * 2 + x * 2 + 1];
+      EXPECT_EQ(u, dst_up[y * kUpDstW * 2 + x * 4]);
+      EXPECT_EQ(v, dst_up[y * kUpDstW * 2 + x * 4 + 1]);
+      EXPECT_EQ(u, dst_up[y * kUpDstW * 2 + x * 4 + 2]);
+      EXPECT_EQ(v, dst_up[y * kUpDstW * 2 + x * 4 + 3]);
+    }
+  }
+
+  delete[] src8;
+  delete[] src16;
+}
+
+TEST_F(LibYUVScaleTest, ScalePlaneBox_16_Exact) {
+  // Exercise ScaleAddRow_16 across all tail widths 1..135 and full 0..65535
+  // range (including UVScale_16 kFilterBox).
+  const int kSrcWidths[] = {1,  2,  3,  4,  7,  8,  9,  15, 16,  17,  31,  32,
+                            33, 47, 48, 63, 64, 65, 95, 96, 127, 128, 129, 135};
+  const int kSrcH = 12;
+  const int kDstH = 3;
+  const int kMaxSrcW = 135;
+  uint16_t src[kSrcH * kMaxSrcW * 2];
+  uint16_t dst_c[kDstH * kMaxSrcW * 2];
+  uint16_t dst_opt[kDstH * kMaxSrcW * 2];
+  for (int i = 0; i < kSrcH * kMaxSrcW * 2; ++i) {
+    src[i] = static_cast<uint16_t>((i * 65521u + 32767u) & 0xffffu);
+  }
+  src[0] = 65535u;
+  src[1] = 65535u;
+
+  int saved_flags = MaskCpuFlags(-1);
+  for (int sw : kSrcWidths) {
+    int dw = (sw + 2) / 3;
+    if (dw < 1) {
+      dw = 1;
+    }
+    MaskCpuFlags(1);
+    ScalePlane_16(src, sw, sw, kSrcH, dst_c, dw, dw, kDstH, kFilterBox);
+    MaskCpuFlags(saved_flags);
+    ScalePlane_16(src, sw, sw, kSrcH, dst_opt, dw, dw, kDstH, kFilterBox);
+    for (int i = 0; i < dw * kDstH; ++i) {
+      ASSERT_EQ(dst_c[i], dst_opt[i]) << "Plane16 Box sw=" << sw << " i=" << i;
+    }
+
+    MaskCpuFlags(1);
+    UVScale_16(src, sw * 2, sw, kSrcH, dst_c, dw * 2, dw, kDstH, kFilterBox);
+    MaskCpuFlags(saved_flags);
+    UVScale_16(src, sw * 2, sw, kSrcH, dst_opt, dw * 2, dw, kDstH, kFilterBox);
+    for (int i = 0; i < dw * 2 * kDstH; ++i) {
+      ASSERT_EQ(dst_c[i], dst_opt[i]) << "UV16 Box sw=" << sw << " i=" << i;
+    }
+  }
+}
+
+TEST_F(LibYUVScaleTest, ScalePlaneDown2_Exact) {
+  // Exercise 8-bit and 16-bit ScalePlaneDown2 across all filter modes,
+  // all SIMD tail widths 1..135, negative height (vertical flip), and full
+  // uint16_t 0..65535 rounding boundary values.
+  const int kDstWidths[] = {1,  2,  3,  4,  7,  8,  9,  15, 16,  17,  31,  32,
+                            33, 47, 48, 63, 64, 65, 95, 96, 127, 128, 129, 135};
+  const int kDstH = 4;
+  const int kSrcH = kDstH * 2;
+  const int kMaxDstW = 135;
+  const int kMaxSrcW = kMaxDstW * 2;
+  const FilterMode kFilters[] = {kFilterNone, kFilterLinear, kFilterBilinear,
+                                 kFilterBox};
+  uint8_t src8[kSrcH * kMaxSrcW];
+  uint8_t dst8_c[kDstH * kMaxDstW];
+  uint8_t dst8_opt[kDstH * kMaxDstW];
+  uint16_t src16[kSrcH * kMaxSrcW];
+  uint16_t dst16_c[kDstH * kMaxDstW];
+  uint16_t dst16_opt[kDstH * kMaxDstW];
+  static const uint16_t kEdges[] = {
+      0u, 1u, 2u, 3u, 32766u, 32767u, 32768u, 32769u, 65533u, 65534u, 65535u};
+  for (int i = 0; i < kSrcH * kMaxSrcW; ++i) {
+    src8[i] = static_cast<uint8_t>((i * 131u + 17u) & 0xffu);
+    src16[i] = static_cast<uint16_t>((i * 65521u + 32767u) & 0xffffu);
+  }
+  for (int r = 0; r < kSrcH; ++r) {
+    for (int c = 0; c < 22; ++c) {
+      src16[r * kMaxSrcW + c] = kEdges[(r * 3 + c) % 11];
+    }
+  }
+
+  int saved_flags = MaskCpuFlags(-1);
+  for (FilterMode f : kFilters) {
+    for (int sh : {kSrcH, -kSrcH}) {
+      for (int dw : kDstWidths) {
+        int sw = dw * 2;
+        MaskCpuFlags(1);
+        ScalePlane(src8, kMaxSrcW, sw, sh, dst8_c, dw, dw, kDstH, f);
+        MaskCpuFlags(saved_flags);
+        ScalePlane(src8, kMaxSrcW, sw, sh, dst8_opt, dw, dw, kDstH, f);
+        for (int i = 0; i < dw * kDstH; ++i) {
+          ASSERT_EQ(dst8_c[i], dst8_opt[i]) << "Down2_8 f=" << f << " sh=" << sh
+                                            << " dw=" << dw << " i=" << i;
+        }
+
+        MaskCpuFlags(1);
+        ScalePlane_16(src16, kMaxSrcW, sw, sh, dst16_c, dw, dw, kDstH, f);
+        MaskCpuFlags(saved_flags);
+        ScalePlane_16(src16, kMaxSrcW, sw, sh, dst16_opt, dw, dw, kDstH, f);
+        for (int i = 0; i < dw * kDstH; ++i) {
+          ASSERT_EQ(dst16_c[i], dst16_opt[i])
+              << "Down2_16 f=" << f << " sh=" << sh << " dw=" << dw
+              << " i=" << i;
+        }
+      }
+    }
+  }
+}
 
 }  // namespace libyuv

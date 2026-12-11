@@ -41,8 +41,9 @@ extern "C" {
 #define kRGBChunkSrc 1024
 #define kRGBChunkPad 32
 // Max dst pixels in ScaleRGBBilinearUp's 2-row rolling RGB24 stack buffer
-// (4096 * 3 * 2 = 24 KB, covering up to 4K in a single horizontal strip).
-#define kRGBUpStripDst 4096
+// (2048 * 3 * 2 = 12 KB, covering up to 1080p in one strip and staying within
+// -Wframe-larger-than limits).
+#define kRGBUpStripDst 2048
 
 typedef void (*RGB24ToARGBRowFunc)(const uint8_t* src_rgb,
                                    uint8_t* dst_argb,
@@ -409,113 +410,79 @@ static ScaleARGBColsFunc GetScaleARGBCols(int dst_width,
 static ScaleARGBRowDown2Func GetScaleARGBRowDown2(int dst_width,
                                                   enum FilterMode filtering) {
   ScaleARGBRowDown2Func fn =
-      filtering == kFilterNone
-          ? ScaleARGBRowDown2_C
-          : (filtering == kFilterLinear ? ScaleARGBRowDown2Linear_C
-                                        : ScaleARGBRowDown2Box_C);
+      filtering == kFilterNone ? ScaleARGBRowDown2_C : ScaleARGBRowDown2Box_C;
 #if defined(HAS_SCALEARGBROWDOWN2_AVX2)
   if (TestCpuFlag(kCpuHasAVX2)) {
-    fn = filtering == kFilterNone
-             ? ScaleARGBRowDown2_Any_AVX2
-             : (filtering == kFilterLinear ? ScaleARGBRowDown2Linear_Any_AVX2
-                                           : ScaleARGBRowDown2Box_Any_AVX2);
+    fn = filtering == kFilterNone ? ScaleARGBRowDown2_Any_AVX2
+                                  : ScaleARGBRowDown2Box_Any_AVX2;
     if (IS_ALIGNED(dst_width, 8)) {
-      fn = filtering == kFilterNone
-               ? ScaleARGBRowDown2_AVX2
-               : (filtering == kFilterLinear ? ScaleARGBRowDown2Linear_AVX2
-                                             : ScaleARGBRowDown2Box_AVX2);
+      fn = filtering == kFilterNone ? ScaleARGBRowDown2_AVX2
+                                    : ScaleARGBRowDown2Box_AVX2;
     }
   }
 #endif
 #if defined(HAS_SCALEARGBROWDOWN2_AVX512BW)
   if (TestCpuFlag(kCpuHasAVX512BW)) {
-    fn = filtering == kFilterNone
-             ? ScaleARGBRowDown2_AVX512BW
-             : (filtering == kFilterLinear ? ScaleARGBRowDown2Linear_AVX512BW
-                                           : ScaleARGBRowDown2Box_AVX512BW);
+    fn = filtering == kFilterNone ? ScaleARGBRowDown2_AVX512BW
+                                  : ScaleARGBRowDown2Box_AVX512BW;
   }
 #endif
 #if defined(HAS_SCALEARGBROWDOWN2_NEON)
   if (TestCpuFlag(kCpuHasNEON)) {
-    fn = filtering == kFilterNone
-             ? ScaleARGBRowDown2_Any_NEON
-             : (filtering == kFilterLinear ? ScaleARGBRowDown2Linear_Any_NEON
-                                           : ScaleARGBRowDown2Box_Any_NEON);
+    fn = filtering == kFilterNone ? ScaleARGBRowDown2_Any_NEON
+                                  : ScaleARGBRowDown2Box_Any_NEON;
     if (IS_ALIGNED(dst_width, 8)) {
-      fn = filtering == kFilterNone
-               ? ScaleARGBRowDown2_NEON
-               : (filtering == kFilterLinear ? ScaleARGBRowDown2Linear_NEON
-                                             : ScaleARGBRowDown2Box_NEON);
+      fn = filtering == kFilterNone ? ScaleARGBRowDown2_NEON
+                                    : ScaleARGBRowDown2Box_NEON;
     }
   }
 #endif
 #if defined(HAS_SCALEARGBROWDOWN2_SME)
   if (TestCpuFlag(kCpuHasSME)) {
-    fn = filtering == kFilterNone
-             ? ScaleARGBRowDown2_SME
-             : (filtering == kFilterLinear ? ScaleARGBRowDown2Linear_SME
-                                           : ScaleARGBRowDown2Box_SME);
+    fn = filtering == kFilterNone ? ScaleARGBRowDown2_SME
+                                  : ScaleARGBRowDown2Box_SME;
   }
 #endif
 #if defined(HAS_SCALEARGBROWDOWN2_LSX)
   if (TestCpuFlag(kCpuHasLSX)) {
-    fn = filtering == kFilterNone
-             ? ScaleARGBRowDown2_Any_LSX
-             : (filtering == kFilterLinear ? ScaleARGBRowDown2Linear_Any_LSX
-                                           : ScaleARGBRowDown2Box_Any_LSX);
+    fn = filtering == kFilterNone ? ScaleARGBRowDown2_Any_LSX
+                                  : ScaleARGBRowDown2Box_Any_LSX;
     if (IS_ALIGNED(dst_width, 4)) {
-      fn = filtering == kFilterNone
-               ? ScaleARGBRowDown2_LSX
-               : (filtering == kFilterLinear ? ScaleARGBRowDown2Linear_LSX
-                                             : ScaleARGBRowDown2Box_LSX);
+      fn = filtering == kFilterNone ? ScaleARGBRowDown2_LSX
+                                    : ScaleARGBRowDown2Box_LSX;
     }
   }
 #endif
 #if defined(HAS_SCALEARGBROWDOWN2_LASX)
   if (TestCpuFlag(kCpuHasLASX)) {
-    fn = filtering == kFilterNone
-             ? ScaleARGBRowDown2_Any_LASX
-             : (filtering == kFilterLinear ? ScaleARGBRowDown2Linear_Any_LASX
-                                           : ScaleARGBRowDown2Box_Any_LASX);
+    fn = filtering == kFilterNone ? ScaleARGBRowDown2_Any_LASX
+                                  : ScaleARGBRowDown2Box_Any_LASX;
     if (IS_ALIGNED(dst_width, 8)) {
-      fn = filtering == kFilterNone
-               ? ScaleARGBRowDown2_LASX
-               : (filtering == kFilterLinear ? ScaleARGBRowDown2Linear_LASX
-                                             : ScaleARGBRowDown2Box_LASX);
+      fn = filtering == kFilterNone ? ScaleARGBRowDown2_LASX
+                                    : ScaleARGBRowDown2Box_LASX;
     }
   }
 #endif
-#if defined(HAS_SCALEARGBROWDOWN2_RVV) &&       \
-    defined(HAS_SCALEARGBROWDOWN2LINEAR_RVV) && \
-    defined(HAS_SCALEARGBROWDOWN2BOX_RVV)
+#if defined(HAS_SCALEARGBROWDOWN2_RVV) && defined(HAS_SCALEARGBROWDOWN2BOX_RVV)
   if (TestCpuFlag(kCpuHasRVV)) {
-    fn = filtering == kFilterNone
-             ? ScaleARGBRowDown2_RVV
-             : (filtering == kFilterLinear ? ScaleARGBRowDown2Linear_RVV
-                                           : ScaleARGBRowDown2Box_RVV);
+    fn = filtering == kFilterNone ? ScaleARGBRowDown2_RVV
+                                  : ScaleARGBRowDown2Box_RVV;
   }
 #endif
 #if defined(HAS_SCALEARGBROWDOWN2_WASMSIMD)
   if (TestCpuFlag(kCpuHasWASMSIMD)) {
-    fn = filtering == kFilterNone
-             ? ScaleARGBRowDown2_Any_WASMSIMD
-             : (filtering == kFilterLinear
-                    ? ScaleARGBRowDown2Linear_Any_WASMSIMD
-                    : ScaleARGBRowDown2Box_Any_WASMSIMD);
+    fn = filtering == kFilterNone ? ScaleARGBRowDown2_Any_WASMSIMD
+                                  : ScaleARGBRowDown2Box_Any_WASMSIMD;
     if (IS_ALIGNED(dst_width, 4)) {
-      fn = filtering == kFilterNone
-               ? ScaleARGBRowDown2_WASMSIMD
-               : (filtering == kFilterLinear ? ScaleARGBRowDown2Linear_WASMSIMD
-                                             : ScaleARGBRowDown2Box_WASMSIMD);
+      fn = filtering == kFilterNone ? ScaleARGBRowDown2_WASMSIMD
+                                    : ScaleARGBRowDown2Box_WASMSIMD;
     }
   }
 #endif
 #if defined(HAS_SCALEARGBROWDOWN2_HVX)
   if (TestCpuFlag(kCpuHasHVX)) {
-    fn = filtering == kFilterNone
-             ? ScaleARGBRowDown2_HVX
-             : (filtering == kFilterLinear ? ScaleARGBRowDown2Linear_HVX
-                                           : ScaleARGBRowDown2Box_HVX);
+    fn = filtering == kFilterNone ? ScaleARGBRowDown2_HVX
+                                  : ScaleARGBRowDown2Box_HVX;
   }
 #endif
   (void)dst_width;

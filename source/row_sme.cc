@@ -469,6 +469,15 @@ __arm_locally_streaming void HalfUVRow_SME(const uint8_t* src_u,
 }
 #endif  // HAS_HALFUVROW_SME
 
+__arm_locally_streaming void SplitUVRow_16_SME(const uint16_t* src_uv,
+                                               uint16_t* dst_u,
+                                               uint16_t* dst_v,
+                                               int depth,
+                                               int width) {
+  // Streaming-SVE only, no use of ZA tile.
+  SplitUVRow_16_SVE_SC(src_uv, dst_u, dst_v, depth, width);
+}
+
 __arm_locally_streaming void MergeUVRow_16_SME(const uint16_t* src_u,
                                                const uint16_t* src_v,
                                                uint16_t* dst_uv,

@@ -57,25 +57,6 @@ void ScaleRowDown2_WASMSIMD(const uint8_t* src_ptr,
   }
 }
 
-// Average pairs of pixels: (s0 + s1 + 1) >> 1.
-void ScaleRowDown2Linear_WASMSIMD(const uint8_t* src_ptr,
-                                  ptrdiff_t src_stride,
-                                  uint8_t* dst_ptr,
-                                  int dst_width) {
-  const v128_t zero = wasm_i16x8_const_splat(0);
-  (void)src_stride;
-  while (dst_width > 0) {
-    v128_t a = wasm_u16x8_extadd_pairwise_u8x16(wasm_v128_load(src_ptr));
-    v128_t b = wasm_u16x8_extadd_pairwise_u8x16(wasm_v128_load(src_ptr + 16));
-    a = wasm_u16x8_avgr(a, zero);
-    b = wasm_u16x8_avgr(b, zero);
-    wasm_v128_store(dst_ptr, wasm_u8x16_narrow_i16x8(a, b));
-    src_ptr += 32;
-    dst_ptr += 16;
-    dst_width -= 16;
-  }
-}
-
 // Average 2x2 boxes: (s0 + s1 + t0 + t1 + 2) >> 2.
 void ScaleRowDown2Box_WASMSIMD(const uint8_t* src_ptr,
                                ptrdiff_t src_stride,
@@ -100,6 +81,49 @@ void ScaleRowDown2Box_WASMSIMD(const uint8_t* src_ptr,
   }
 }
 #endif  // HAS_SCALEROWDOWN2_WASMSIMD
+
+#ifdef HAS_SCALEROWDOWN2_16_WASMSIMD
+// Point sample 16 uint16 pixels to 8, keeping the odd pixels.
+void ScaleRowDown2_16_WASMSIMD(const uint16_t* src_ptr,
+                               ptrdiff_t src_stride,
+                               uint16_t* dst_ptr,
+                               int dst_width) {
+  (void)src_stride;
+  while (dst_width > 0) {
+    v128_t a = wasm_v128_load(src_ptr);
+    v128_t b = wasm_v128_load(src_ptr + 8);
+    wasm_v128_store(dst_ptr,
+                    wasm_i16x8_shuffle(a, b, 1, 3, 5, 7, 9, 11, 13, 15));
+    src_ptr += 16;
+    dst_ptr += 8;
+    dst_width -= 8;
+  }
+}
+
+// Average 2x2 boxes of uint16: (s0 + s1 + t0 + t1 + 2) >> 2.
+void ScaleRowDown2Box_16_WASMSIMD(const uint16_t* src_ptr,
+                                  ptrdiff_t src_stride,
+                                  uint16_t* dst_ptr,
+                                  int dst_width) {
+  const uint16_t* t = src_ptr + src_stride;
+  const v128_t two = wasm_i32x4_const_splat(2);
+  while (dst_width > 0) {
+    v128_t a = wasm_i32x4_add(
+        wasm_u32x4_extadd_pairwise_u16x8(wasm_v128_load(src_ptr)),
+        wasm_u32x4_extadd_pairwise_u16x8(wasm_v128_load(t)));
+    v128_t b = wasm_i32x4_add(
+        wasm_u32x4_extadd_pairwise_u16x8(wasm_v128_load(src_ptr + 8)),
+        wasm_u32x4_extadd_pairwise_u16x8(wasm_v128_load(t + 8)));
+    a = wasm_u32x4_shr(wasm_i32x4_add(a, two), 2);
+    b = wasm_u32x4_shr(wasm_i32x4_add(b, two), 2);
+    wasm_v128_store(dst_ptr, wasm_u16x8_narrow_i32x4(a, b));
+    src_ptr += 16;
+    t += 16;
+    dst_ptr += 8;
+    dst_width -= 8;
+  }
+}
+#endif  // HAS_SCALEROWDOWN2_16_WASMSIMD
 
 #ifdef HAS_SCALEROWDOWN4_WASMSIMD
 // Point sample 64 pixels to 16, keeping pixel 2 of every 4.  Odd 16 bit
@@ -514,6 +538,79 @@ void ScaleFilterCols_WASMSIMD(uint8_t* dst_ptr,
 }
 #endif  // HAS_SCALEFILTERCOLS_WASMSIMD
 
+#ifdef HAS_SCALEFILTERCOLS_16_WASMSIMD
+void ScaleFilterCols_16_WASMSIMD(uint16_t* dst_ptr,
+                                 const uint16_t* src_ptr,
+                                 int dst_width,
+                                 int x,
+                                 int dx) {
+  if (dst_width <= 0) {
+    return;
+  }
+  int64_t x_last = (int64_t)x + (int64_t)(dst_width - 1) * (int64_t)dx;
+  if (x < 0 || x_last < 0 || x_last > 0x7fff0000LL) {
+    ScaleFilterCols_16_C(dst_ptr, src_ptr, dst_width, x, dx);
+    return;
+  }
+  uint32_t ux = (uint32_t)x;
+  const uint32_t udx = (uint32_t)dx;
+  v128_t xv0 =
+      wasm_i32x4_make((int32_t)ux, (int32_t)(ux + udx), (int32_t)(ux + udx * 2),
+                      (int32_t)(ux + udx * 3));
+  v128_t xv1 =
+      wasm_i32x4_make((int32_t)(ux + udx * 4), (int32_t)(ux + udx * 5),
+                      (int32_t)(ux + udx * 6), (int32_t)(ux + udx * 7));
+  const v128_t dx8 = wasm_i32x4_splat((int32_t)(udx * 8));
+  const v128_t mask_ffff = wasm_i32x4_const_splat(0xffff);
+  const v128_t half = wasm_i32x4_const_splat(0x8000);
+  while (dst_width >= 8) {
+    uint32_t q0, q1, q2, q3, q4, q5, q6, q7;
+    __builtin_memcpy(&q0, src_ptr + (ux >> 16), 4);
+    ux += udx;
+    __builtin_memcpy(&q1, src_ptr + (ux >> 16), 4);
+    ux += udx;
+    __builtin_memcpy(&q2, src_ptr + (ux >> 16), 4);
+    ux += udx;
+    __builtin_memcpy(&q3, src_ptr + (ux >> 16), 4);
+    ux += udx;
+    __builtin_memcpy(&q4, src_ptr + (ux >> 16), 4);
+    ux += udx;
+    __builtin_memcpy(&q5, src_ptr + (ux >> 16), 4);
+    ux += udx;
+    __builtin_memcpy(&q6, src_ptr + (ux >> 16), 4);
+    ux += udx;
+    __builtin_memcpy(&q7, src_ptr + (ux >> 16), 4);
+    ux += udx;
+    v128_t p0 =
+        wasm_i32x4_make((int32_t)q0, (int32_t)q1, (int32_t)q2, (int32_t)q3);
+    v128_t p1 =
+        wasm_i32x4_make((int32_t)q4, (int32_t)q5, (int32_t)q6, (int32_t)q7);
+
+    v128_t a0 = wasm_v128_and(p0, mask_ffff);
+    v128_t b0 = wasm_u32x4_shr(p0, 16);
+    v128_t f0 = wasm_v128_and(xv0, mask_ffff);
+    xv0 = wasm_i32x4_add(xv0, dx8);
+    v128_t s0 = wasm_i32x4_add(wasm_i32x4_add(wasm_i32x4_shl(a0, 16), half),
+                               wasm_i32x4_mul(wasm_i32x4_sub(b0, a0), f0));
+
+    v128_t a1 = wasm_v128_and(p1, mask_ffff);
+    v128_t b1 = wasm_u32x4_shr(p1, 16);
+    v128_t f1 = wasm_v128_and(xv1, mask_ffff);
+    xv1 = wasm_i32x4_add(xv1, dx8);
+    v128_t s1 = wasm_i32x4_add(wasm_i32x4_add(wasm_i32x4_shl(a1, 16), half),
+                               wasm_i32x4_mul(wasm_i32x4_sub(b1, a1), f1));
+
+    v128_t out = wasm_i16x8_shuffle(s0, s1, 1, 3, 5, 7, 9, 11, 13, 15);
+    wasm_v128_store(dst_ptr, out);
+    dst_ptr += 8;
+    dst_width -= 8;
+  }
+  if (dst_width > 0) {
+    ScaleFilterCols_16_C(dst_ptr, src_ptr, dst_width, (int)ux, dx);
+  }
+}
+#endif  // HAS_SCALEFILTERCOLS_16_WASMSIMD
+
 #ifdef HAS_SCALEUVFILTERCOLS_WASMSIMD
 void ScaleUVFilterCols_WASMSIMD(uint8_t* dst_uv,
                                 const uint8_t* src_uv,
@@ -595,24 +692,6 @@ void ScaleARGBRowDown2_WASMSIMD(const uint8_t* src_argb,
     v128_t a = wasm_v128_load(src_argb);
     v128_t b = wasm_v128_load(src_argb + 16);
     wasm_v128_store(dst_argb, wasm_i32x4_shuffle(a, b, 1, 3, 5, 7));
-    src_argb += 32;
-    dst_argb += 16;
-    dst_width -= 4;
-  }
-}
-
-// Average pairs of ARGB pixels.
-void ScaleARGBRowDown2Linear_WASMSIMD(const uint8_t* src_argb,
-                                      ptrdiff_t src_stride,
-                                      uint8_t* dst_argb,
-                                      int dst_width) {
-  (void)src_stride;
-  while (dst_width > 0) {
-    v128_t a = wasm_v128_load(src_argb);
-    v128_t b = wasm_v128_load(src_argb + 16);
-    wasm_v128_store(dst_argb,
-                    wasm_u8x16_avgr(wasm_i32x4_shuffle(a, b, 0, 2, 4, 6),
-                                    wasm_i32x4_shuffle(a, b, 1, 3, 5, 7)));
     src_argb += 32;
     dst_argb += 16;
     dst_width -= 4;
@@ -807,6 +886,43 @@ void ScaleAddRow_WASMSIMD(const uint8_t* src_ptr,
 }
 #endif  // HAS_SCALEADDROW_WASMSIMD
 
+#ifdef HAS_SCALEADDROW_16_WASMSIMD
+// Reads 16 shorts (32 bytes) per main loop iteration (with 8-short tail) and
+// accumulates to uint32_t.
+void ScaleAddRow_16_WASMSIMD(const uint16_t* src_ptr,
+                             uint32_t* dst_ptr,
+                             int src_width) {
+  while (src_width >= 16) {
+    v128_t s0 = wasm_v128_load(src_ptr);
+    v128_t s1 = wasm_v128_load(src_ptr + 8);
+    v128_t d0 = wasm_v128_load(dst_ptr);
+    v128_t d1 = wasm_v128_load(dst_ptr + 4);
+    v128_t d2 = wasm_v128_load(dst_ptr + 8);
+    v128_t d3 = wasm_v128_load(dst_ptr + 12);
+    wasm_v128_store(dst_ptr,
+                    wasm_i32x4_add(d0, wasm_u32x4_extend_low_u16x8(s0)));
+    wasm_v128_store(dst_ptr + 4,
+                    wasm_i32x4_add(d1, wasm_u32x4_extend_high_u16x8(s0)));
+    wasm_v128_store(dst_ptr + 8,
+                    wasm_i32x4_add(d2, wasm_u32x4_extend_low_u16x8(s1)));
+    wasm_v128_store(dst_ptr + 12,
+                    wasm_i32x4_add(d3, wasm_u32x4_extend_high_u16x8(s1)));
+    src_ptr += 16;
+    dst_ptr += 16;
+    src_width -= 16;
+  }
+  if (src_width > 0) {
+    v128_t s = wasm_v128_load(src_ptr);
+    v128_t d0 = wasm_v128_load(dst_ptr);
+    v128_t d1 = wasm_v128_load(dst_ptr + 4);
+    wasm_v128_store(dst_ptr,
+                    wasm_i32x4_add(d0, wasm_u32x4_extend_low_u16x8(s)));
+    wasm_v128_store(dst_ptr + 4,
+                    wasm_i32x4_add(d1, wasm_u32x4_extend_high_u16x8(s)));
+  }
+}
+#endif  // HAS_SCALEADDROW_16_WASMSIMD
+
 #ifdef HAS_SCALEUVADDCOLS3_WASMSIMD
 // Reads 24 UV pixels (48 uint16_t) and writes 8 UV pixels (16 bytes).
 void ScaleUVAddCols3_WASMSIMD(int dst_width,
@@ -854,43 +970,6 @@ void ScaleUVAddCols3_WASMSIMD(int dst_width,
   }
 }
 #endif  // HAS_SCALEUVADDCOLS3_WASMSIMD
-
-#ifdef HAS_SCALEUVROWDOWN2_WASMSIMD
-void ScaleUVRowDown2_WASMSIMD(const uint8_t* src_uv,
-                              ptrdiff_t src_stride,
-                              uint8_t* dst_uv,
-                              int dst_width) {
-  int x;
-  (void)src_stride;
-  for (x = 0; x < dst_width - 7; x += 8) {
-    const v128_t s0 = wasm_v128_load(src_uv);
-    const v128_t s1 = wasm_v128_load(src_uv + 16);
-    src_uv += 32;
-    const v128_t d = wasm_i16x8_shuffle(s0, s1, 1, 3, 5, 7, 9, 11, 13, 15);
-    wasm_v128_store(dst_uv, d);
-    dst_uv += 16;
-  }
-}
-#endif  // HAS_SCALEUVROWDOWN2_WASMSIMD
-
-#ifdef HAS_SCALEUVROWDOWN2LINEAR_WASMSIMD
-void ScaleUVRowDown2Linear_WASMSIMD(const uint8_t* src_uv,
-                                    ptrdiff_t src_stride,
-                                    uint8_t* dst_uv,
-                                    int dst_width) {
-  int x;
-  (void)src_stride;
-  for (x = 0; x < dst_width - 7; x += 8) {
-    const v128_t s0 = wasm_v128_load(src_uv);
-    const v128_t s1 = wasm_v128_load(src_uv + 16);
-    src_uv += 32;
-    const v128_t even = wasm_i16x8_shuffle(s0, s1, 0, 2, 4, 6, 8, 10, 12, 14);
-    const v128_t odd = wasm_i16x8_shuffle(s0, s1, 1, 3, 5, 7, 9, 11, 13, 15);
-    wasm_v128_store(dst_uv, wasm_u8x16_avgr(even, odd));
-    dst_uv += 16;
-  }
-}
-#endif  // HAS_SCALEUVROWDOWN2LINEAR_WASMSIMD
 
 #ifdef HAS_SCALEUVROWDOWN2BOX_WASMSIMD
 void ScaleUVRowDown2Box_WASMSIMD(const uint8_t* src_uv,

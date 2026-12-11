@@ -1069,6 +1069,7 @@ extern "C" {
 #define HAS_INTERPOLATEROW_16_SVE2
 #define HAS_INTERPOLATEROW_SVE2
 #define HAS_MERGEARGB16TO8ROW_SVE2
+#define HAS_MERGEUVROW_16_SVE2
 #define HAS_MERGEUVROW_SVE2
 #define HAS_MIRRORROW_SVE2
 #define HAS_MIRRORROW_16_SVE2
@@ -1090,6 +1091,7 @@ extern "C" {
 #define HAS_RAWTORGBAROW_SVE2
 #define HAS_RGB24MIRRORROW_SVE2
 #define HAS_RGB24TOARGBROW_SVE2
+#define HAS_SPLITUVROW_16_SVE2
 #define HAS_SPLITUVROW_SVE2
 #define HAS_UYVYTOARGBROW_SVE2
 #define HAS_UYVYTOUVROW_SVE2
@@ -1186,6 +1188,7 @@ extern "C" {
 #define HAS_RAWTORGBAROW_SME
 #define HAS_RGB24MIRRORROW_SME
 #define HAS_RGB24TOARGBROW_SME
+#define HAS_SPLITUVROW_16_SME
 #define HAS_SPLITUVROW_SME
 #define HAS_UYVYTOARGBROW_SME
 #define HAS_UYVYTOUVROW_SME
@@ -5249,6 +5252,11 @@ void MergeUVRow_16_Any_NEON(const uint16_t* src_u,
                             uint16_t* dst_uv,
                             int depth,
                             int width);
+void MergeUVRow_16_SVE2(const uint16_t* src_u,
+                        const uint16_t* src_v,
+                        uint16_t* dst_uv,
+                        int depth,
+                        int width);
 void MergeUVRow_16_SME(const uint16_t* src_u,
                        const uint16_t* src_v,
                        uint16_t* dst_uv,
@@ -5305,6 +5313,16 @@ void SplitUVRow_16_Any_NEON(const uint16_t* src_uv,
                             uint16_t* dst_v,
                             int depth,
                             int width);
+void SplitUVRow_16_SVE2(const uint16_t* src_uv,
+                        uint16_t* dst_u,
+                        uint16_t* dst_v,
+                        int depth,
+                        int width);
+void SplitUVRow_16_SME(const uint16_t* src_uv,
+                       uint16_t* dst_u,
+                       uint16_t* dst_v,
+                       int depth,
+                       int width);
 void SplitUVRow_16_LSX(const uint16_t* src_uv,
                        uint16_t* dst_u,
                        uint16_t* dst_v,

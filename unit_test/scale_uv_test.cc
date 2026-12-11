@@ -13,6 +13,7 @@
 
 #include "../unit_test/unit_test.h"
 #include "libyuv/cpu_id.h"
+#include "libyuv/planar_functions.h"
 #include "libyuv/scale.h"
 #include "libyuv/scale_uv.h"
 
@@ -736,6 +737,100 @@ TEST_F(LibYUVScaleTest, UVScale_16_PointSampling_BitExact) {
     free_aligned_buffer_page_end(dst_c8);
     free_aligned_buffer_page_end(dst_opt8);
   }
+}
+
+TEST_F(LibYUVScaleTest, UVScale_Down2_None_Alignment) {
+  const int kMaxDstW = 135;
+  const int kDstH = 4;
+  const int kSrcStride = kMaxDstW * 4 + 3;  // Odd stride to test unaligned too.
+  const int kDstStride = kMaxDstW * 2 + 3;
+  align_buffer_page_end(src_buf, kSrcStride * kDstH * 2 + 4);
+  align_buffer_page_end(dst_c_buf, kDstStride * kDstH + 4);
+  align_buffer_page_end(dst_opt_buf, kDstStride * kDstH + 4);
+  MemRandomize(src_buf, kSrcStride * kDstH * 2 + 4);
+
+  for (int align_off = 0; align_off <= 1; ++align_off) {
+    const int src_stride = (kMaxDstW * 4) + align_off;
+    const int dst_stride = (kMaxDstW * 2) + align_off;
+    const uint8_t* src = src_buf + align_off;
+    uint8_t* dst_c = dst_c_buf + align_off;
+    uint8_t* dst_opt = dst_opt_buf + align_off;
+    for (int dst_w = 1; dst_w <= kMaxDstW; ++dst_w) {
+      MaskCpuFlags(disable_cpu_flags_);
+      ASSERT_EQ(0, UVScale(src, src_stride, dst_w * 2, kDstH * 2, dst_c,
+                           dst_stride, dst_w, kDstH, kFilterNone));
+      MaskCpuFlags(benchmark_cpu_info_);
+      ASSERT_EQ(0, UVScale(src, src_stride, dst_w * 2, kDstH * 2, dst_opt,
+                           dst_stride, dst_w, kDstH, kFilterNone));
+      for (int y = 0; y < kDstH; ++y) {
+        for (int x = 0; x < dst_w * 2; ++x) {
+          ASSERT_EQ(dst_c[y * dst_stride + x], dst_opt[y * dst_stride + x])
+              << "align=" << align_off << " dst_w=" << dst_w << " y=" << y
+              << " x=" << x;
+        }
+      }
+    }
+  }
+  free_aligned_buffer_page_end(src_buf);
+  free_aligned_buffer_page_end(dst_c_buf);
+  free_aligned_buffer_page_end(dst_opt_buf);
+}
+
+TEST_F(LibYUVScaleTest, SplitMergeMultiply16_EdgeWidths) {
+  const int kMaxW = 135;
+  const int kDepths[] = {8, 10, 12, 16};
+  align_buffer_page_end(src_uv8, kMaxW * 4);
+  align_buffer_page_end(u_c8, kMaxW * 2);
+  align_buffer_page_end(v_c8, kMaxW * 2);
+  align_buffer_page_end(u_opt8, kMaxW * 2);
+  align_buffer_page_end(v_opt8, kMaxW * 2);
+  align_buffer_page_end(dst_uv_c8, kMaxW * 4);
+  align_buffer_page_end(dst_uv_opt8, kMaxW * 4);
+  align_buffer_page_end(msb_c8, kMaxW * 2);
+  align_buffer_page_end(msb_opt8, kMaxW * 2);
+  uint16_t* src_uv = reinterpret_cast<uint16_t*>(src_uv8);
+  uint16_t* u_c = reinterpret_cast<uint16_t*>(u_c8);
+  uint16_t* v_c = reinterpret_cast<uint16_t*>(v_c8);
+  uint16_t* u_opt = reinterpret_cast<uint16_t*>(u_opt8);
+  uint16_t* v_opt = reinterpret_cast<uint16_t*>(v_opt8);
+  uint16_t* dst_uv_c = reinterpret_cast<uint16_t*>(dst_uv_c8);
+  uint16_t* dst_uv_opt = reinterpret_cast<uint16_t*>(dst_uv_opt8);
+  uint16_t* msb_c = reinterpret_cast<uint16_t*>(msb_c8);
+  uint16_t* msb_opt = reinterpret_cast<uint16_t*>(msb_opt8);
+  MemRandomize(src_uv8, kMaxW * 4);
+
+  for (int depth : kDepths) {
+    for (int w = 1; w <= kMaxW; ++w) {
+      MaskCpuFlags(disable_cpu_flags_);
+      SplitUVPlane_16(src_uv, w * 2, u_c, w, v_c, w, w, 1, depth);
+      MergeUVPlane_16(u_c, w, v_c, w, dst_uv_c, w * 2, w, 1, depth);
+      ConvertToMSBPlane_16(u_c, w, msb_c, w, w, 1, depth);
+
+      MaskCpuFlags(benchmark_cpu_info_);
+      SplitUVPlane_16(src_uv, w * 2, u_opt, w, v_opt, w, w, 1, depth);
+      MergeUVPlane_16(u_opt, w, v_opt, w, dst_uv_opt, w * 2, w, 1, depth);
+      ConvertToMSBPlane_16(u_opt, w, msb_opt, w, w, 1, depth);
+
+      for (int i = 0; i < w; ++i) {
+        ASSERT_EQ(u_c[i], u_opt[i]) << "SplitU depth=" << depth << " w=" << w;
+        ASSERT_EQ(v_c[i], v_opt[i]) << "SplitV depth=" << depth << " w=" << w;
+        ASSERT_EQ(msb_c[i], msb_opt[i]) << "MSB depth=" << depth << " w=" << w;
+      }
+      for (int i = 0; i < w * 2; ++i) {
+        ASSERT_EQ(dst_uv_c[i], dst_uv_opt[i])
+            << "Merge depth=" << depth << " w=" << w;
+      }
+    }
+  }
+  free_aligned_buffer_page_end(src_uv8);
+  free_aligned_buffer_page_end(u_c8);
+  free_aligned_buffer_page_end(v_c8);
+  free_aligned_buffer_page_end(u_opt8);
+  free_aligned_buffer_page_end(v_opt8);
+  free_aligned_buffer_page_end(dst_uv_c8);
+  free_aligned_buffer_page_end(dst_uv_opt8);
+  free_aligned_buffer_page_end(msb_c8);
+  free_aligned_buffer_page_end(msb_opt8);
 }
 
 }  // namespace libyuv

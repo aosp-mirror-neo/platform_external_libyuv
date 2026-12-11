@@ -1085,6 +1085,16 @@ void SplitUVPlane_16(const uint16_t* src_uv,
     }
   }
 #endif
+#if defined(HAS_SPLITUVROW_16_SVE2)
+  if (TestCpuFlag(kCpuHasSVE2)) {
+    SplitUVRow_16 = SplitUVRow_16_SVE2;
+  }
+#endif
+#if defined(HAS_SPLITUVROW_16_SME)
+  if (TestCpuFlag(kCpuHasSME)) {
+    SplitUVRow_16 = SplitUVRow_16_SME;
+  }
+#endif
 #if defined(HAS_SPLITUVROW_16_HVX)
   if (TestCpuFlag(kCpuHasHVX)) {
     SplitUVRow_16 = SplitUVRow_16_HVX;
@@ -1180,6 +1190,11 @@ void MergeUVPlane_16(const uint16_t* src_u,
     if (IS_ALIGNED(width, 8)) {
       MergeUVRow_16 = MergeUVRow_16_NEON;
     }
+  }
+#endif
+#if defined(HAS_MERGEUVROW_16_SVE2)
+  if (TestCpuFlag(kCpuHasSVE2)) {
+    MergeUVRow_16 = MergeUVRow_16_SVE2;
   }
 #endif
 #if defined(HAS_MERGEUVROW_16_RVV)
